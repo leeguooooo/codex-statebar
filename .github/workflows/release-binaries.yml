@@ -1,4 +1,6 @@
 name: Release binaries
+# Runners: the self-hosted `build` Mac (Apple Silicon) by default; set the repository variable
+# USE_HOSTED_RUNNERS=true to go back to GitHub-hosted runners.
 
 on:
   push:
@@ -25,7 +27,7 @@ env:
 
 jobs:
   find-patched-codex:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.USE_HOSTED_RUNNERS == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted","build"]') }}
     outputs:
       source_tag: ${{ steps.find.outputs.source_tag }}
       source_run: ${{ steps.artifacts.outputs.source_run }}
@@ -75,29 +77,30 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: macos-15-intel
-            target: macos-x86_64
-            binary: cxs
-          - os: macos-15
-            target: macos-arm64
-            binary: cxs
-          - os: ubuntu-24.04
-            target: linux-x86_64
-            binary: cxs
-          - os: ubuntu-24.04-arm
-            target: linux-arm64
-            binary: cxs
-          - os: windows-latest
-            target: windows-x86_64
-            binary: cxs.exe
-    runs-on: ${{ matrix.os }}
+        # Self-hosted: macos-arm64 alone, on the build Mac. Intel macOS, Linux and Windows need
+        # GitHub-hosted runners and are built only with USE_HOSTED_RUNNERS=true.
+        include: ${{ fromJSON(vars.USE_HOSTED_RUNNERS == 'true' && '[{"os":"macos-15-intel","target":"macos-x86_64","binary":"cxs"},{"os":"macos-15","target":"macos-arm64","binary":"cxs"},{"os":"ubuntu-24.04","target":"linux-x86_64","binary":"cxs"},{"os":"ubuntu-24.04-arm","target":"linux-arm64","binary":"cxs"},{"os":"windows-latest","target":"windows-x86_64","binary":"cxs.exe"}]' || '[{"os":"build","target":"macos-arm64","binary":"cxs"}]') }}
+    runs-on: ${{ matrix.os == 'build' && fromJSON('["self-hosted","build"]') || matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
+        if: vars.USE_HOSTED_RUNNERS == 'true'
         with:
           python-version: "3.11"
+      # Self-hosted: a throwaway uv venv, never the build Mac's own Python or a shared tool cache.
+      - uses: astral-sh/setup-uv@v6
+        if: vars.USE_HOSTED_RUNNERS != 'true'
+        with:
+          enable-cache: false
+      - name: Python venv (self-hosted)
+        if: vars.USE_HOSTED_RUNNERS != 'true'
+        env:
+          PY: "3.11"
+        run: |
+          uv venv --seed --python "$PY" "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          echo "VIRTUAL_ENV=$RUNNER_TEMP/venv" >> "$GITHUB_ENV"
       - run: python -m pip install . pyinstaller
       - name: Build persistent POSIX runtime
         if: runner.os != 'Windows'
@@ -116,7 +119,15 @@ jobs:
           cp "dist/${{ matrix.binary }}" "package/${{ matrix.binary }}"
           tar -czf "cxs-${{ matrix.target }}.tar.gz" -C package "${{ matrix.binary }}"
           python -c "import hashlib,pathlib; p=pathlib.Path('cxs-${{ matrix.target }}.tar.gz'); pathlib.Path(str(p)+'.sha256').write_text(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n')"
+      # Self-hosted: hand the bundle to the release job through the build Mac's disk (artifact
+      # storage is unavailable); upload/download-artifact only on GitHub-hosted runners.
+      - name: Local hand-off (self-hosted)
+        if: ${{ vars.USE_HOSTED_RUNNERS != 'true' }}
+        run: |
+          d="$HOME/.ci-artifacts/codex-statebar/$GITHUB_RUN_ID"
+          mkdir -p "$d" && cp cxs-${{ matrix.target }}.tar.gz cxs-${{ matrix.target }}.tar.gz.sha256 "$d/"
       - uses: actions/upload-artifact@v4
+        if: vars.USE_HOSTED_RUNNERS == 'true'
         with:
           name: cxs-${{ matrix.target }}
           path: |
@@ -128,23 +139,14 @@ jobs:
     if: needs.find-patched-codex.outputs.source_tag == '' && !inputs.build_cli_only
     strategy:
       fail-fast: false
+      # The build Mac has two runners for this repository; the macOS builds share one source tree
+      # and target dir there, so they run one at a time.
+      max-parallel: ${{ vars.USE_HOSTED_RUNNERS == 'true' && 4 || 1 }}
       matrix:
-        include:
-          # Intel is cross-compiled on the faster arm64 runner and verified
-          # natively by verify-intel-codex below.
-          - os: macos-15
-            target: macos-x86_64
-            cross: x86_64-apple-darwin
-            jobs: 3
-          - os: macos-15
-            target: macos-arm64
-            jobs: 3
-          - os: ubuntu-24.04
-            target: linux-x86_64
-            jobs: 4
-          - os: ubuntu-24.04-arm
-            target: linux-arm64
-            jobs: 4
+        # Intel is cross-compiled on the faster arm64 runner and verified natively by
+        # verify-intel-codex below (GitHub-hosted only). Self-hosted: the two macOS builds alone;
+        # the Linux ones need GitHub-hosted runners (USE_HOSTED_RUNNERS=true).
+        include: ${{ fromJSON(vars.USE_HOSTED_RUNNERS == 'true' && '[{"os":"macos-15","target":"macos-x86_64","cross":"x86_64-apple-darwin","jobs":3},{"os":"macos-15","target":"macos-arm64","jobs":3},{"os":"ubuntu-24.04","target":"linux-x86_64","jobs":4},{"os":"ubuntu-24.04-arm","target":"linux-arm64","jobs":4}]' || '[{"os":"macos-15","target":"macos-x86_64","cross":"x86_64-apple-darwin","jobs":3},{"os":"macos-15","target":"macos-arm64","jobs":3}]') }}
     # vars.MAC_RUNNER names a self-hosted Mac label (e.g. codex-build); its target
     # dir persists between releases, so builds stay warm. Unset it to fall back
     # to GitHub-hosted macOS. Tag/dispatch-only workflow: no fork code reaches it.
@@ -219,7 +221,13 @@ jobs:
           cp dist/codex-cxs patched-package/codex-cxs
           tar -czf "codex-cxs-${{ matrix.target }}.tar.gz" -C patched-package codex-cxs
           python3 -c "import hashlib,pathlib; p=pathlib.Path('codex-cxs-${{ matrix.target }}.tar.gz'); pathlib.Path(str(p)+'.sha256').write_text(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n')"
+      - name: Local hand-off (self-hosted)
+        if: ${{ vars.USE_HOSTED_RUNNERS != 'true' }}
+        run: |
+          d="$HOME/.ci-artifacts/codex-statebar/$GITHUB_RUN_ID"
+          mkdir -p "$d" && cp codex-cxs-${{ matrix.target }}.tar.gz codex-cxs-${{ matrix.target }}.tar.gz.sha256 "$d/"
       - uses: actions/upload-artifact@v4
+        if: vars.USE_HOSTED_RUNNERS == 'true'
         with:
           name: codex-cxs-${{ matrix.target }}
           path: |
@@ -237,8 +245,11 @@ jobs:
             build/target
           key: codex-${{ matrix.target }}-${{ hashFiles('patches/codex-*.patch', 'scripts/build-patched-codex.sh') }}
 
+  # Needs a native Intel Mac (the build Mac has no Rosetta), so GitHub-hosted only: self-hosted
+  # releases ship the cross-compiled macos-x86_64 build unverified.
   verify-intel-codex:
     needs: build-patched-codex
+    if: vars.USE_HOSTED_RUNNERS == 'true'
     runs-on: macos-15-intel
     timeout-minutes: 5
     steps:
@@ -265,22 +276,30 @@ jobs:
       needs.build.result == 'success' &&
       (
         (needs.build-patched-codex.result == 'success' &&
-         needs.verify-intel-codex.result == 'success') ||
+         (needs.verify-intel-codex.result == 'success' ||
+          (vars.USE_HOSTED_RUNNERS != 'true' && needs.verify-intel-codex.result == 'skipped'))) ||
         (
           needs.build-patched-codex.result == 'skipped' &&
           needs.find-patched-codex.outputs.source_tag != ''
         )
       )
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.USE_HOSTED_RUNNERS == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted","build"]') }}
     steps:
       - uses: actions/checkout@v4
+      - name: Take the local hand-off (self-hosted)
+        if: ${{ vars.USE_HOSTED_RUNNERS != 'true' }}
+        run: |
+          d="$HOME/.ci-artifacts/codex-statebar/$GITHUB_RUN_ID"
+          rm -rf dist && mkdir -p dist && cp "$d"/* dist/
+          rm -rf "$d"
       - uses: actions/download-artifact@v4
+        if: vars.USE_HOSTED_RUNNERS == 'true'
         with:
           pattern: cxs-*
           merge-multiple: true
           path: dist
       - uses: actions/download-artifact@v4
-        if: needs.find-patched-codex.outputs.source_tag == ''
+        if: vars.USE_HOSTED_RUNNERS == 'true' && needs.find-patched-codex.outputs.source_tag == ''
         with:
           pattern: codex-cxs-*
           merge-multiple: true
@@ -297,8 +316,10 @@ jobs:
             --dir dist
           python3 scripts/codex_build_manifest.py matches \
             dist/codex-cxs-manifest.json
+      # The manifest lists all four patched-Codex platforms, so it is written only on GitHub-hosted
+      # runners; a self-hosted (macOS-only) release has none and is never reused by a later tag.
       - name: Create patched Codex asset manifest
-        if: needs.find-patched-codex.outputs.source_tag == ''
+        if: vars.USE_HOSTED_RUNNERS == 'true' && needs.find-patched-codex.outputs.source_tag == ''
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
