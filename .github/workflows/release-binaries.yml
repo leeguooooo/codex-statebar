@@ -122,7 +122,8 @@ jobs:
       # Self-hosted: hand the bundle to the release job through the build Mac's disk (artifact
       # storage is unavailable); upload/download-artifact only on GitHub-hosted runners.
       - name: Local hand-off (self-hosted)
-        if: ${{ vars.USE_HOSTED_RUNNERS != 'true' }}
+        # build_cli_only runs have no release job to take it.
+        if: ${{ vars.USE_HOSTED_RUNNERS != 'true' && !inputs.build_cli_only }}
         run: |
           d="$HOME/.ci-artifacts/codex-statebar/$GITHUB_RUN_ID"
           mkdir -p "$d" && cp cxs-${{ matrix.target }}.tar.gz cxs-${{ matrix.target }}.tar.gz.sha256 "$d/"
