@@ -1,4 +1,6 @@
 name: Follow upstream Codex
+# Runners: the self-hosted `build` Mac (Apple Silicon) by default; set the repository variable
+# USE_HOSTED_RUNNERS=true to go back to GitHub-hosted runners.
 
 # Every 2 hours: when openai/codex ships a newer stable release, port the status-line
 # patch, compile-check it, bump cxs, tag, build the release and publish it.
@@ -30,7 +32,8 @@ env:
 
 jobs:
   follow:
-    runs-on: ubuntu-24.04
+    # Self-hosted: needs a second runner for this repository, since it waits on release-binaries.yml.
+    runs-on: ${{ vars.USE_HOSTED_RUNNERS == 'true' && 'ubuntu-24.04' || fromJSON('["self-hosted","build"]') }}
     timeout-minutes: 350
     env:
       GH_TOKEN: ${{ github.token }}
@@ -100,7 +103,16 @@ jobs:
           echo "src=$src" >> "$GITHUB_OUTPUT"
 
       - uses: dtolnay/rust-toolchain@stable
+        id: rust
         if: steps.ver.outputs.newer == 'yes'
+        # Runners on the build Mac share ~/.rustup; a concurrent install can fail once there.
+        continue-on-error: ${{ vars.USE_HOSTED_RUNNERS != 'true' }}
+        with:
+          toolchain: 1.99.1
+      - if: steps.rust.outcome == 'failure'
+        run: sleep 30
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.rust.outcome == 'failure'
         with:
           toolchain: 1.99.1
 
@@ -124,12 +136,13 @@ jobs:
           for f in scripts/build-patched-codex.sh scripts/verify_embedded_codex.py \
                    src/codex_statebar/skills/codex-statebar/SKILL.md \
                    README.md README.zh-CN.md README.html README.zh-CN.html; do
-            sed -i "s/$esc/$NEW/g" "$f"
+            # -i.bak works with both GNU and BSD (macOS) sed.
+            sed -i.bak "s/$esc/$NEW/g" "$f" && rm -f "$f.bak"
           done
           old=$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml | head -1)
           next=$(python3 -c "import sys;a=sys.argv[1].split('.');a[-1]=str(int(a[-1])+1);print('.'.join(a))" "$old")
-          sed -i "s/^version = \"$old\"/version = \"$next\"/" pyproject.toml
-          sed -i "s/v = \"$old\"/v = \"$next\"/" src/codex_statebar/__init__.py
+          sed -i.bak "s/^version = \"$old\"/version = \"$next\"/" pyproject.toml && rm -f pyproject.toml.bak
+          sed -i.bak "s/v = \"$old\"/v = \"$next\"/" src/codex_statebar/__init__.py && rm -f src/codex_statebar/__init__.py.bak
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A patches scripts src README.md README.zh-CN.md README.html README.zh-CN.html pyproject.toml
