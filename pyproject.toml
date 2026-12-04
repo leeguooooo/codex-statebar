@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "codex-statebar"
-version = "0.5.23"
+version = "0.5.24"
 authors = [
     {name = "leeguooooo", email = "leeguooooo@gmail.com"}
 ]
