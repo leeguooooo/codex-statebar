@@ -82,6 +82,7 @@ jobs:
         env:
           CUR: ${{ steps.ver.outputs.cur }}
           NEW: ${{ steps.ver.outputs.new }}
+          CODEX_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
           set -euo pipefail
           src="$RUNNER_TEMP/codex"
@@ -94,8 +95,32 @@ jobs:
           if ! patch -d "$src" -p1 --forward --no-backup-if-mismatch \
                 < "patches/codex-$CUR-external-status-line.patch" > "$RUNNER_TEMP/patch.log" 2>&1; then
             cat "$RUNNER_TEMP/patch.log"
-            echo "failed=apply" >> "$GITHUB_OUTPUT"
-            exit 1
+            # Fallback: let Codex resolve the rejected hunks. Needs the runner's Codex CLI to be
+            # logged in (`codex login` on the build Mac) or the OPENAI_API_KEY secret. An AI port is
+            # never tagged directly: it goes to a branch + PR for review (see the bump step).
+            if ! command -v codex >/dev/null 2>&1 \
+               || { [ -z "${CODEX_API_KEY:-}" ] && ! codex login status >/dev/null 2>&1; }; then
+              echo "No usable Codex CLI on this runner; leaving the port to a human."
+              echo "failed=apply" >> "$GITHUB_OUTPUT"
+              exit 1
+            fi
+            rejects=$(cd "$src" && find . -type f -name '*.rej' | sort)
+            printf 'Rejected hunks:\n%s\n' "$rejects"
+            prompt="This is the openai/codex source tree at rust-v$NEW. A status-line patch written for
+          rust-v$CUR was applied with \`patch\`; every hunk applied except the ones in these .rej files:
+          $rejects
+          For each .rej file, apply its hunks by hand to the matching source file, adapting only to the
+          upstream code that moved or changed around them, and keep the patch's behaviour exactly.
+          Do not change anything else. Delete every .rej and .orig file when done. Do not run cargo."
+            codex exec --sandbox workspace-write --skip-git-repo-check -C "$src" "$prompt" < /dev/null > "$RUNNER_TEMP/codex-port.log" 2>&1 \
+              || { tail -50 "$RUNNER_TEMP/codex-port.log"; echo "failed=apply" >> "$GITHUB_OUTPUT"; exit 1; }
+            tail -30 "$RUNNER_TEMP/codex-port.log"
+            if [ -n "$(cd "$src" && find . -type f -name '*.rej')" ]; then
+              echo "Codex left rejected hunks behind."
+              echo "failed=apply" >> "$GITHUB_OUTPUT"
+              exit 1
+            fi
+            echo "ai_ported=yes" >> "$GITHUB_OUTPUT"
           fi
           find "$src" -type f \( -name '*.orig' -o -name '*.rej' \) -delete
           git -C "$src" add -A
@@ -129,6 +154,8 @@ jobs:
         env:
           CUR: ${{ steps.ver.outputs.cur }}
           NEW: ${{ steps.ver.outputs.new }}
+          AI_PORTED: ${{ steps.port.outputs.ai_ported }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
           esc="${CUR//./\\.}"
@@ -146,6 +173,20 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A patches scripts src README.md README.zh-CN.md README.html README.zh-CN.html pyproject.toml
+          if [ "$AI_PORTED" = yes ]; then
+            # Codex resolved conflicts: compile-checked, but a human reviews before release.
+            branch="auto/codex-$NEW-port"
+            git checkout -b "$branch"
+            git commit -qm "fix(codex): 状态栏补丁适配 Codex $NEW 并准备 v$next（codex 自动解决冲突）"
+            git push -f origin "$branch"
+            body="补丁在 Codex $NEW 上有冲突，已由 codex 自动解决并通过 \`cargo check\`，合并前请人工审查。合并后打 tag v$next 发版。运行：$RUN_URL"
+            if ! gh pr create --base main --head "$branch" \
+                   --title "状态栏补丁适配 Codex $NEW（v$next，待审查）" --body "$body"; then
+              gh issue create --title "自动跟进 Codex $NEW 待审查" \
+                --body "$body 分支：https://github.com/$GITHUB_REPOSITORY/tree/$branch"
+            fi
+            exit 0
+          fi
           git commit -qm "feat(codex): 补丁自动跟进 Codex $NEW 并发布 v$next"
           git tag "v$next"
           git push origin main "v$next"
