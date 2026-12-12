@@ -15,7 +15,7 @@ def __getattr__(name):
         try:
             v = _metadata.version("codex-statebar")
         except _metadata.PackageNotFoundError:
-            v = "0.5.25"
+            v = "0.5.26"
         globals()["__version__"] = v  # cache
         return v
     if name == "main":

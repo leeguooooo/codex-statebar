@@ -189,6 +189,15 @@ jobs:
             # Outside the workspace so checkout's clean keeps the warm build.
             export CARGO_TARGET_DIR="$HOME/.cache/codex-statebar/target"
             export CODEX_BUILD_ROOT="$HOME/.cache/codex-statebar/codex"
+            # Homebrew Rust can precede rustup on the runner PATH. Only the
+            # toolchain installed above has the requested cross target.
+            export PATH="$HOME/.cargo/bin:$PATH"
+            export RUSTUP_TOOLCHAIN=1.99.1
+            export RUSTC="$(rustup which rustc)"
+            if [ -n "$CODEX_CARGO_TARGET" ]; then
+              libdir="$("$RUSTC" --print target-libdir --target "$CODEX_CARGO_TARGET")"
+              test -d "$libdir"
+            fi
             export CARGO_BUILD_JOBS=2
           fi
           ./scripts/build-patched-codex.sh
