@@ -214,6 +214,14 @@ def _run_upgrade_subcommand():
 
 def main():
     """Main CLI entry point"""
+    # On Windows a piped stdio stream uses the ANSI code page (cp1252), which
+    # can't encode the bar's glyphs. Codex sends and reads UTF-8.
+    if sys.platform == "win32":
+        for stream in (sys.stdin, sys.stdout, sys.stderr):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except (AttributeError, ValueError):
+                pass
     if len(sys.argv) >= 3 and sys.argv[1] == "-m":
         # Frozen helpers are launched through the persistent entrypoint, which
         # leases their runtime and resets PyInstaller state across upgrades.

@@ -189,7 +189,7 @@ jobs:
             # Outside the workspace so checkout's clean keeps the warm build.
             export CARGO_TARGET_DIR="$HOME/.cache/codex-statebar/target"
             export CODEX_BUILD_ROOT="$HOME/.cache/codex-statebar/codex"
-            export CARGO_BUILD_JOBS=6
+            export CARGO_BUILD_JOBS=2
           fi
           ./scripts/build-patched-codex.sh
       - name: Recover matching compiled Codex

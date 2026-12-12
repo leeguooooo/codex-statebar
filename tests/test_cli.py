@@ -206,3 +206,23 @@ def test_internal_git_refresh_dispatch(monkeypatch):
     monkeypatch.setattr(_git_refresh, 'main', lambda args: calls.append(args) or 0)
     assert cli.main() == 0
     assert calls == [['codex_statebar._git_refresh', '/repo']]
+
+
+def test_windows_stdio_is_reconfigured_to_utf8(monkeypatch):
+    """A piped stdio stream on Windows defaults to the ANSI code page
+    (cp1252), which cannot encode the bar's glyphs."""
+    import io
+    from codex_statebar import _git_refresh
+    streams = {name: io.TextIOWrapper(io.BytesIO(), encoding="cp1252",
+                                      newline="\n")
+               for name in ("stdin", "stdout", "stderr")}
+    for name, stream in streams.items():
+        monkeypatch.setattr(sys, name, stream)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(sys, "argv", ["cxs", "-m", "codex_statebar._git_refresh"])
+    monkeypatch.setattr(_git_refresh, "main", lambda args: print("⏰ ■") or 0)
+
+    assert cli.main() == 0
+    assert all(s.encoding == "utf-8" for s in streams.values())
+    streams["stdout"].flush()
+    assert streams["stdout"].buffer.getvalue() == "⏰ ■\n".encode("utf-8")
