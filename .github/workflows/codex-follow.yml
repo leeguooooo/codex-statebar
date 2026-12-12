@@ -20,6 +20,7 @@ permissions:
   contents: write
   actions: write
   issues: write
+  pull-requests: write
 
 concurrency:
   group: codex-follow
@@ -82,8 +83,10 @@ jobs:
         env:
           CUR: ${{ steps.ver.outputs.cur }}
           NEW: ${{ steps.ver.outputs.new }}
+          CODEX_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
           set -euo pipefail
+          [[ "$NEW" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
           src="$RUNNER_TEMP/codex"
           mkdir -p "$src"
           curl -fsSL "https://github.com/openai/codex/archive/refs/tags/rust-v$NEW.tar.gz" \
@@ -94,8 +97,48 @@ jobs:
           if ! patch -d "$src" -p1 --forward --no-backup-if-mismatch \
                 < "patches/codex-$CUR-external-status-line.patch" > "$RUNNER_TEMP/patch.log" 2>&1; then
             cat "$RUNNER_TEMP/patch.log"
-            echo "failed=apply" >> "$GITHUB_OUTPUT"
-            exit 1
+            # Fallback: let Codex resolve the rejected hunks. Needs the runner's Codex CLI to be
+            # logged in (`codex login` on the build Mac) or the OPENAI_API_KEY secret. An AI port is
+            # never tagged directly: it goes to a branch + PR for review (see the bump step).
+            if ! command -v codex >/dev/null 2>&1 \
+               || { [ -z "${CODEX_API_KEY:-}" ] && ! codex login status >/dev/null 2>&1; }; then
+              echo "No usable Codex CLI on this runner; leaving the port to a human."
+              echo "failed=apply" >> "$GITHUB_OUTPUT"
+              exit 1
+            fi
+            # Work on copies of rejected Rust files only. The checkout and
+            # the build inputs outside this list must not be modified.
+            repair=$(mktemp -d "$RUNNER_TEMP/port.XXXXXX")
+            git -C "$src" add -A
+            git -C "$src" diff --cached --name-only -- '*.rej' > "$RUNNER_TEMP/rejects.list"
+            test -s "$RUNNER_TEMP/rejects.list"
+            while IFS= read -r reject; do
+              [[ "$reject" =~ ^codex-rs/tui/src/[A-Za-z0-9_/]+\.rs\.rej$ ]] || exit 1
+              mkdir -p "$repair/$(dirname "$reject")"
+              cp "$src/$reject" "$src/${reject%.rej}" "$repair/$(dirname "$reject")/"
+            done < "$RUNNER_TEMP/rejects.list"
+            rejects=$(cd "$repair" && find . -type f -name '*.rej' | sort)
+            printf 'Rejected hunks:\n%s\n' "$rejects"
+            prompt="This is the openai/codex source tree at rust-v$NEW. A status-line patch written for
+          rust-v$CUR was applied with \`patch\`; every hunk applied except the ones in these .rej files:
+          $rejects
+          For each .rej file, apply its hunks by hand to the matching source file, adapting only to the
+          upstream code that moved or changed around them, and keep the patch's behaviour exactly.
+          Do not change anything else. Delete every .rej and .orig file when done. Do not run cargo."
+            env -u GH_TOKEN -u GITHUB_TOKEN codex exec --sandbox workspace-write --skip-git-repo-check -C "$repair" "$prompt" < /dev/null > "$RUNNER_TEMP/codex-port.log" 2>&1 \
+              || { echo "failed=apply" >> "$GITHUB_OUTPUT"; exit 1; }
+            if [ -n "$(cd "$repair" && find . -type f -name '*.rej')" ]; then
+              echo "Codex left rejected hunks behind."
+              echo "failed=apply" >> "$GITHUB_OUTPUT"
+              exit 1
+            fi
+            while IFS= read -r reject; do
+              file=${reject%.rej}
+              test -s "$repair/$file" && test ! -L "$repair/$file" || exit 1
+              if cmp -s "$repair/$file" "$src/$file"; then exit 1; fi
+              cp "$repair/$file" "$src/$file"
+            done < "$RUNNER_TEMP/rejects.list"
+            echo "ai_ported=yes" >> "$GITHUB_OUTPUT"
           fi
           find "$src" -type f \( -name '*.orig' -o -name '*.rej' \) -delete
           git -C "$src" add -A
@@ -119,7 +162,7 @@ jobs:
       - name: Compile check patched TUI
         if: steps.ver.outputs.newer == 'yes'
         env:
-          CARGO_BUILD_JOBS: 4
+          CARGO_BUILD_JOBS: 2
         run: |
           cargo check -p codex-tui --manifest-path "${{ steps.port.outputs.src }}/codex-rs/Cargo.toml"
 
@@ -129,6 +172,8 @@ jobs:
         env:
           CUR: ${{ steps.ver.outputs.cur }}
           NEW: ${{ steps.ver.outputs.new }}
+          AI_PORTED: ${{ steps.port.outputs.ai_ported }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
           esc="${CUR//./\\.}"
@@ -146,6 +191,20 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A patches scripts src README.md README.zh-CN.md README.html README.zh-CN.html pyproject.toml
+          if [ "$AI_PORTED" = yes ]; then
+            # Codex resolved conflicts: compile-checked, but a human reviews before release.
+            branch="auto/codex-$NEW-port"
+            git checkout -b "$branch"
+            git commit -qm "fix(codex): 状态栏补丁适配 Codex $NEW 并准备 v$next（codex 自动解决冲突）"
+            git push origin "$branch"
+            body="补丁在 Codex $NEW 上有冲突，已由 codex 自动解决并通过 \`cargo check\`，合并前请人工审查。合并后打 tag v$next 发版。运行：$RUN_URL"
+            if ! gh pr create --base main --head "$branch" \
+                   --title "状态栏补丁适配 Codex $NEW（v$next，待审查）" --body "$body"; then
+              gh issue create --title "自动跟进 Codex $NEW 待审查" \
+                --body "$body 分支：https://github.com/$GITHUB_REPOSITORY/tree/$branch"
+            fi
+            exit 0
+          fi
           git commit -qm "feat(codex): 补丁自动跟进 Codex $NEW 并发布 v$next"
           git tag "v$next"
           git push origin main "v$next"
