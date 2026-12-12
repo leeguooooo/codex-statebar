@@ -191,10 +191,11 @@ jobs:
             export CODEX_BUILD_ROOT="$HOME/.cache/codex-statebar/codex"
             # Homebrew Rust can precede rustup on the runner PATH. Only the
             # toolchain installed above has the requested cross target.
-            export PATH="$HOME/.cargo/bin:$PATH"
             export RUSTUP_TOOLCHAIN=1.99.1
-            export RUSTC="$(rustup which rustc)"
             if [ -n "$CODEX_CARGO_TARGET" ]; then
+              export PATH="$HOME/.cargo/bin:$PATH"
+              RUSTC="$(rustup which rustc)"
+              export RUSTC
               libdir="$("$RUSTC" --print target-libdir --target "$CODEX_CARGO_TARGET")"
               test -d "$libdir"
             fi
