@@ -98,6 +98,8 @@ def run() -> int:
     if managed is None:
         return 0
     try:
+        from .daemon_sync import sync
+        sync()
         repair(managed)
     except Exception:
         pass  # A guard must never crash-loop its OS job.

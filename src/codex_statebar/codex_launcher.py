@@ -594,6 +594,16 @@ def launch(args: Sequence[str]) -> int:
     if os.environ.get(_VERSION_PROBE_ENV):
         print("codex-statebar: refused recursive Codex version probe", file=sys.stderr)
         return 126
+    from . import daemon_sync
+    if list(args[:3]) == ["app-server", "daemon", "update"] and "--from-cli" in args:
+        try:
+            cli = daemon_sync.package_cli(_standalone_bin_dir().parent)
+        except (OSError, ValueError, TypeError):
+            pass
+        else:
+            environment = independent_process_environment()
+            environment.pop("CODEX_STATEBAR_STATUS_COMMAND", None)
+            return _exec_chain([cli], args, environment)
     if args and args[0] == "update":
         official = inspect_install().official
         if official is None:
@@ -602,7 +612,16 @@ def launch(args: Sequence[str]) -> int:
             return 127
         environment = independent_process_environment()
         environment.pop("CODEX_STATEBAR_STATUS_COMMAND", None)
-        return _exec_chain([official.path], args, environment)
+        if any(flag in args for flag in ("--help", "-h", "--check")):
+            return _exec_chain([official.path], args, environment)
+        try:
+            code = subprocess.call([str(official.path), *args], env=environment)
+        except OSError as exc:
+            print(f"codex-statebar: {exc}", file=sys.stderr)
+            return 126
+        if code == 0 and not daemon_sync.sync():
+            print("codex-statebar: daemon sync deferred until next launch", file=sys.stderr)
+        return code
     try:
         from .guard import ensure_installed
         ensure_installed()
@@ -646,4 +665,11 @@ def launch(args: Sequence[str]) -> int:
                    ([sys.executable, "render"] if getattr(sys, "frozen", False) else
                     [sys.executable, "-m", "codex_statebar", "render"]))
         environment["CODEX_STATEBAR_STATUS_COMMAND"] = json.dumps(command)
+    local = not any(arg in ("--no-daemon", "--remote") or arg.startswith("--remote=")
+                    for arg in args)
+    interactive = (not args or args[0] in ("resume", "fork") or
+                   (args[0].startswith("-") and args[0] not in ("--version", "-V", "--help", "-h")))
+    if local and interactive and not daemon_sync.sync():
+        print("codex-statebar: daemon upgrade pending, using --no-daemon", file=sys.stderr)
+        args = ["--no-daemon", *args]
     return _exec_chain(_candidate_paths(selected, host), args, environment)
