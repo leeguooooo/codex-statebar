@@ -1,5 +1,3 @@
-> Using **Claude Code**? Try the sibling project **[Claude Status Bar](https://github.com/leeguooooo/claude-code-usage-bar)** — the same status bar, built for Claude Code.
-
 # Codex Statebar
 
 **English** · [简体中文](README.zh-CN.md)
@@ -7,6 +5,14 @@
 Quota, context, model, reasoning effort, Git state, activity and usage projections for the Codex CLI.
 
 ![Aurora — the default look, shown under the Codex input box](https://raw.githubusercontent.com/leeguooooo/codex-statebar/main/docs/images/look-aurora.png)
+
+<p align="center">
+  <a href="#install">Install</a> · <a href="#usage">Usage</a> · <a href="#embedded-in-the-codex-tui">Embedded in the Codex TUI</a>
+</p>
+
+**Which Codex will run?** The default installer backs up an existing `~/.local/bin/codex` and installs a user-level launcher. Run `cxs doctor` to see whether it selected the official or patched binary.
+
+> Using **Claude Code**? Try the sibling project **[Claude Status Bar](https://github.com/leeguooooo/claude-code-usage-bar)** — the same status bar, built for Claude Code.
 
 ## Install
 

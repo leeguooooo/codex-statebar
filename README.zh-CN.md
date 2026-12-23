@@ -1,5 +1,3 @@
-> 用 **Claude Code**？试试姊妹项目 **[Claude Status Bar](https://github.com/leeguooooo/claude-code-usage-bar)**：同款状态栏，专为 Claude Code 打造。
-
 # Codex Statebar
 
 [English](README.md) · **简体中文**
@@ -7,6 +5,14 @@
 为 Codex CLI 显示配额、上下文、模型、推理强度、Git 状态、活动和用量预测。
 
 ![Aurora：默认外观，显示在 Codex 输入框下方](https://raw.githubusercontent.com/leeguooooo/codex-statebar/main/docs/images/look-aurora.png)
+
+<p align="center">
+  <a href="#安装">安装</a> · <a href="#使用">使用</a> · <a href="#嵌入-codex-tui">嵌入 Codex TUI</a>
+</p>
+
+**现在用的是哪个 Codex？** 默认安装会备份已有的 `~/.local/bin/codex`，再放入用户级启动器。运行 `cxs doctor` 就能看到它选了官方版还是补丁版。
+
+> 用 **Claude Code**？试试姊妹项目 **[Claude Status Bar](https://github.com/leeguooooo/claude-code-usage-bar)**：同款状态栏，专为 Claude Code 打造。
 
 ## 安装
 
