@@ -11,6 +11,12 @@ on:
         options: [macos-arm64, macos-x86_64, linux-x86_64, linux-arm64, remaining, all]
         default: macos-arm64
 
+      jobs:
+        description: Parallel compile jobs (use 1 when the build Mac is busy)
+        type: choice
+        options: ["1", "2"]
+        default: "2"
+
       reuse_cached_binary:
         description: Explicit recovery after a successful compile but failed acceptance
         type: boolean
@@ -62,7 +68,7 @@ jobs:
     runs-on: ${{ matrix.os == 'build' && fromJSON('["self-hosted","build"]') || matrix.os }}
     timeout-minutes: 180
     env:
-      CARGO_BUILD_JOBS: 2
+      CARGO_BUILD_JOBS: ${{ inputs.jobs }}
       CARGO_PROFILE_RELEASE_LTO: "false"
       CARGO_PROFILE_RELEASE_DEBUG: "0"
       CODEX_RUN_PATCH_TESTS: "1"
